@@ -47,19 +47,37 @@ public partial class App : System.Windows.Application
     public bool IsAutoSyncEnabled => !IsAutoSyncPaused;
     public bool IsConnectionDropped => _connectionDropped || !(_wsServer?.IsListening ?? false);
 
-    protected override void OnStartup(StartupEventArgs e)
+    protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
         string? sendFilePath = ParseSendFileArg(e.Args);
+        bool startMinimized = IsMinimizedArgPresent(e.Args);
+        ShareActivationPayload? sharePayload = await WinRtShareTargetService.TryExtractShareTargetAsync();
 
         _instanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool createdNew);
         if (!createdNew)
         {
-            string message = !string.IsNullOrWhiteSpace(sendFilePath)
-                ? $"SEND_FILE|{sendFilePath}"
-                : "SHOW_POPUP";
-            SendIpcMessageToActiveInstance(message);
+            if (sharePayload is not null)
+            {
+                foreach (string file in sharePayload.FilePaths)
+                    SendIpcMessageToActiveInstance($"SEND_FILE|{file}");
+
+                if (!string.IsNullOrEmpty(sharePayload.Text))
+                {
+                    string b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(sharePayload.Text));
+                    SendIpcMessageToActiveInstance($"SEND_TEXT_B64|{b64}");
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(sendFilePath))
+            {
+                SendIpcMessageToActiveInstance($"SEND_FILE|{sendFilePath}");
+            }
+            else if (!startMinimized)
+            {
+                SendIpcMessageToActiveInstance("SHOW_POPUP");
+            }
+
             Shutdown(0);
             return;
         }
@@ -81,14 +99,19 @@ public partial class App : System.Windows.Application
 
         RefreshUiState();
 
+        if (sharePayload is not null)
+        {
+            _ = Dispatcher.InvokeAsync(() => SendSharePayloadWhenReadyAsync(sharePayload));
+            return;
+        }
+
         if (!string.IsNullOrWhiteSpace(sendFilePath))
         {
             _ = Dispatcher.InvokeAsync(() => SendFileWhenReadyAsync(sendFilePath));
             return;
         }
 
-        // Run quietly in the System Tray when launched with --minimized (startup auto-run)
-        bool startMinimized = e.Args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
+        // Run quietly in the System Tray when launched with --minimized or -minimized (auto-start on boot)
         if (!startMinimized)
         {
             _lastBalloonFilePath = null;
@@ -99,6 +122,11 @@ public partial class App : System.Windows.Application
                 WinForms.ToolTipIcon.Info);
         }
     }
+
+    private static bool IsMinimizedArgPresent(string[] args) =>
+        args.Any(a =>
+            a.Equals("--minimized", StringComparison.OrdinalIgnoreCase) ||
+            a.Equals("-minimized", StringComparison.OrdinalIgnoreCase));
 
     private static string? ParseSendFileArg(string[] args)
     {
@@ -166,6 +194,12 @@ public partial class App : System.Windows.Application
                     {
                         string filePath = line["SEND_FILE|".Length..];
                         _ = Dispatcher.InvokeAsync(() => SendFileToPhonesAsync(filePath));
+                    }
+                    else if (line.StartsWith("SEND_TEXT_B64|", StringComparison.Ordinal))
+                    {
+                        string b64 = line["SEND_TEXT_B64|".Length..];
+                        string text = Encoding.UTF8.GetString(Convert.FromBase64String(b64));
+                        _ = Dispatcher.InvokeAsync(() => SendClipAsync(text));
                     }
                 }
                 catch (OperationCanceledException)
@@ -373,6 +407,57 @@ public partial class App : System.Windows.Application
         }
 
         RefreshUiState();
+    }
+
+    private async Task SendSharePayloadWhenReadyAsync(ShareActivationPayload payload)
+    {
+        if (_wsServer is null)
+            return;
+
+        for (int i = 0; i < 15 && _wsServer.ConnectedCount == 0; i++)
+            await Task.Delay(200);
+
+        foreach (string file in payload.FilePaths)
+            await SendFileToPhonesAsync(file);
+
+        if (!string.IsNullOrEmpty(payload.Text))
+            await SendClipAsync(payload.Text);
+    }
+
+    public async Task SendClipAsync(string text)
+    {
+        if (_wsServer is null || string.IsNullOrEmpty(text))
+            return;
+
+        if (_wsServer.ConnectedCount == 0)
+        {
+            _lastBalloonFilePath = null;
+            _trayIcon?.ShowBalloonTip(
+                3500,
+                "Clip2PC — No Phone Connected",
+                "Connect your phone first to share text.",
+                WinForms.ToolTipIcon.Warning);
+            return;
+        }
+
+        await _wsServer.SendClipAsync(text);
+        _btServer?.SendText(text);
+
+        AddHistoryItem(new SyncHistoryItem
+        {
+            Direction = SyncDirection.Outgoing,
+            Kind = SyncContentKind.Text,
+            Preview = FormatTextPreview(text),
+            Transport = BuildOutgoingTextTransportLabel(),
+            Timestamp = DateTime.Now
+        });
+
+        _lastBalloonFilePath = null;
+        _trayIcon?.ShowBalloonTip(
+            2200,
+            "Clip2PC — Shared to Phone",
+            $"Sent text ({FormatTextPreview(text)}) to phone.",
+            WinForms.ToolTipIcon.Info);
     }
 
     private async Task SendFileWhenReadyAsync(string filePath)

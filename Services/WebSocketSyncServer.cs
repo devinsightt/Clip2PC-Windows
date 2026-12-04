@@ -92,6 +92,8 @@ public sealed class WebSocketSyncServer : IDisposable
         }
     }
 
+    public Task SendClipAsync(string text) => BroadcastTextAsync(text);
+
     public async Task BroadcastTextAsync(string text)
     {
         if (_clients.IsEmpty)
