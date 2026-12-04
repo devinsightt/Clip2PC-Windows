@@ -64,7 +64,7 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        SystemIntegrationService.RegisterExplorerContextMenu();
+        SystemIntegrationService.RegisterShellIntegrations();
 
         _ipcCts = new CancellationTokenSource();
         StartIpcPipeServer(_ipcCts.Token);
@@ -104,11 +104,19 @@ public partial class App : System.Windows.Application
     {
         for (int i = 0; i < args.Length; i++)
         {
-            if (args[i].Equals("--send-file", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
-                return args[i + 1];
+            string arg = args[i];
+            if (arg.Equals("--send-file", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                return args[i + 1].Trim('"');
 
-            if (args[i].StartsWith("--send-file=", StringComparison.OrdinalIgnoreCase))
-                return args[i]["--send-file=".Length..].Trim('"');
+            if (arg.StartsWith("--send-file=", StringComparison.OrdinalIgnoreCase))
+                return arg["--send-file=".Length..].Trim('"');
+
+            if (arg.StartsWith('-'))
+                continue;
+
+            string candidate = arg.Trim('"');
+            if (!string.IsNullOrWhiteSpace(candidate) && File.Exists(candidate))
+                return candidate;
         }
         return null;
     }

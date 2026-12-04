@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
+using System.Reflection;
 using Microsoft.Win32;
 
 namespace Clip2PC.Services;
@@ -58,6 +60,12 @@ public static class SystemIntegrationService
         }
     }
 
+    public static void RegisterShellIntegrations()
+    {
+        RegisterExplorerContextMenu();
+        EnsureSendToShortcut();
+    }
+
     public static void RegisterExplorerContextMenu()
     {
         try
@@ -74,11 +82,57 @@ public static class SystemIntegrationService
             }
 
             using RegistryKey? cmdKey = Registry.CurrentUser.CreateSubKey(ExplorerShellCommandKeyPath, writable: true);
-            cmdKey?.SetValue(null, $"\"{exePath}\" --send-file \"%1\"", RegistryValueKind.String);
+            cmdKey?.SetValue(null, $"\"{exePath}\" \"%1\"", RegistryValueKind.String);
         }
         catch
         {
             // Non-fatal if HKCU registry write is restricted
+        }
+    }
+
+    public static void EnsureSendToShortcut()
+    {
+        try
+        {
+            string? exePath = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exePath))
+                return;
+
+            string sendToDir = Environment.GetFolderPath(Environment.SpecialFolder.SendTo);
+            if (string.IsNullOrWhiteSpace(sendToDir))
+                return;
+
+            Directory.CreateDirectory(sendToDir);
+            string shortcutPath = Path.Combine(sendToDir, "Send to Phone (Clip2PC).lnk");
+
+            Type? shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType is null)
+                return;
+
+            object? shell = Activator.CreateInstance(shellType);
+            if (shell is null)
+                return;
+
+            object? shortcut = shellType.InvokeMember(
+                "CreateShortcut",
+                BindingFlags.InvokeMethod,
+                null,
+                shell,
+                [shortcutPath]);
+
+            if (shortcut is null)
+                return;
+
+            Type scType = shortcut.GetType();
+            scType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, shortcut, [exePath]);
+            scType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, shortcut, [Path.GetDirectoryName(exePath) ?? string.Empty]);
+            scType.InvokeMember("Description", BindingFlags.SetProperty, null, shortcut, ["Send file to connected phone via Clip2PC"]);
+            scType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, shortcut, [$"{exePath},0"]);
+            scType.InvokeMember("Save", BindingFlags.InvokeMethod, null, shortcut, null);
+        }
+        catch
+        {
+            // Non-fatal if WScript.Shell or SendTo folder is unavailable
         }
     }
 
