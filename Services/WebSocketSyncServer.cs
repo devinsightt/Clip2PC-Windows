@@ -565,17 +565,18 @@ public sealed class WebSocketSyncServer : IDisposable
         session.PendingByteSize = null;
 
         string targetDir = GetReceivedFilesDirectory();
-        string targetPath = Path.Combine(targetDir, fileName);
+        Directory.CreateDirectory(targetDir);
+        string targetPath = GetUniqueFilePath(targetDir, fileName);
+        string savedFileName = Path.GetFileName(targetPath);
         long totalWritten = 0;
 
         try
         {
-            Directory.CreateDirectory(targetDir);
             bool writeFailed = false;
 
             await using (var fs = new FileStream(
                 targetPath,
-                FileMode.Create,
+                FileMode.CreateNew,
                 FileAccess.Write,
                 FileShare.None,
                 FileChunkSize,
@@ -597,7 +598,7 @@ public sealed class WebSocketSyncServer : IDisposable
                             catch (IOException ex)
                             {
                                 writeFailed = true;
-                                ServerError?.Invoke($"File write error ({fileName}): {ex.Message}");
+                                ServerError?.Invoke($"File write error ({savedFileName}): {ex.Message}");
                             }
                         }
                     }
@@ -615,11 +616,11 @@ public sealed class WebSocketSyncServer : IDisposable
             }
 
             if (!writeFailed)
-                FileReceived?.Invoke(fileName, targetPath, expectedSize ?? totalWritten);
+                FileReceived?.Invoke(savedFileName, targetPath, expectedSize ?? totalWritten);
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not WebSocketException and not IOException)
         {
-            ServerError?.Invoke($"File receive error ({fileName}): {ex.Message}");
+            ServerError?.Invoke($"File receive error ({savedFileName}): {ex.Message}");
         }
     }
 
@@ -711,6 +712,25 @@ public sealed class WebSocketSyncServer : IDisposable
         return string.IsNullOrEmpty(cleaned) || cleaned is "." or ".."
             ? $"clip2pc_{DateTime.Now:yyyyMMdd_HHmmss}.bin"
             : cleaned;
+    }
+
+    public static string GetUniqueFilePath(string directory, string fileName)
+    {
+        string candidate = Path.Combine(directory, fileName);
+        if (!File.Exists(candidate))
+            return candidate;
+
+        string stem = Path.GetFileNameWithoutExtension(fileName);
+        string ext = Path.GetExtension(fileName);
+
+        for (int index = 1; index < 10000; index++)
+        {
+            string numbered = Path.Combine(directory, $"{stem} ({index}){ext}");
+            if (!File.Exists(numbered))
+                return numbered;
+        }
+
+        return Path.Combine(directory, $"{stem}_{Guid.NewGuid():N}{ext}");
     }
 
     private static string GuessMimeType(string fileName)

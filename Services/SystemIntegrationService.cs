@@ -62,6 +62,10 @@ public static class SystemIntegrationService
 
     public static void RegisterShellIntegrations()
     {
+        // When installed via Inno Setup (unins000.exe present), respect the user's installer [Tasks] choices.
+        if (File.Exists(Path.Combine(AppContext.BaseDirectory, "unins000.exe")))
+            return;
+
         RegisterExplorerContextMenu();
         EnsureSendToShortcut();
     }

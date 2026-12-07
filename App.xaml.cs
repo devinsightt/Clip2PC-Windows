@@ -60,22 +60,27 @@ public partial class App : System.Windows.Application
         {
             if (sharePayload is not null)
             {
+                WinRtShareTargetService.LogBreadcrumb(
+                    $"Forwarding ShareTarget payload to active instance (files={sharePayload.FilePaths.Count}, hasText={!string.IsNullOrEmpty(sharePayload.Text)}).");
+
                 foreach (string file in sharePayload.FilePaths)
-                    SendIpcMessageToActiveInstance($"SEND_FILE|{file}");
+                    await SendIpcMessageToActiveInstanceAsync($"SEND_FILE|{file}");
 
                 if (!string.IsNullOrEmpty(sharePayload.Text))
                 {
                     string b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(sharePayload.Text));
-                    SendIpcMessageToActiveInstance($"SEND_TEXT_B64|{b64}");
+                    await SendIpcMessageToActiveInstanceAsync($"SEND_TEXT_B64|{b64}");
                 }
+
+                WinRtShareTargetService.LogBreadcrumb("ShareTarget IPC handoff complete; exiting helper instance.");
             }
             else if (!string.IsNullOrWhiteSpace(sendFilePath))
             {
-                SendIpcMessageToActiveInstance($"SEND_FILE|{sendFilePath}");
+                await SendIpcMessageToActiveInstanceAsync($"SEND_FILE|{sendFilePath}");
             }
             else if (!startMinimized)
             {
-                SendIpcMessageToActiveInstance("SHOW_POPUP");
+                await SendIpcMessageToActiveInstanceAsync("SHOW_POPUP");
             }
 
             Shutdown(0);
@@ -149,18 +154,18 @@ public partial class App : System.Windows.Application
         return null;
     }
 
-    private static void SendIpcMessageToActiveInstance(string message)
+    private static async Task SendIpcMessageToActiveInstanceAsync(string message)
     {
         try
         {
-            using var pipeClient = new NamedPipeClientStream(".", IpcPipeName, PipeDirection.Out);
-            pipeClient.Connect(2000);
+            using var pipeClient = new NamedPipeClientStream(".", IpcPipeName, PipeDirection.Out, PipeOptions.Asynchronous);
+            await pipeClient.ConnectAsync(2000);
             using var writer = new StreamWriter(pipeClient, Encoding.UTF8, leaveOpen: false) { AutoFlush = true };
-            writer.WriteLine(message);
+            await writer.WriteLineAsync(message);
         }
-        catch
+        catch (Exception ex)
         {
-            // Active instance may be shutting down
+            WinRtShareTargetService.LogBreadcrumb($"IPC send failed: {ex.Message}");
         }
     }
 

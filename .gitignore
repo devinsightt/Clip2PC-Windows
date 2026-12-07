@@ -1,5 +1,6 @@
-﻿bin/
+bin/
 obj/
 .vs/
 *.user
 Clip2PC-Release/
+certs/*.pfx
