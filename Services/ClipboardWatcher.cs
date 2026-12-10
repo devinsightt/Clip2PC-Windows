@@ -23,6 +23,7 @@ public sealed class ClipboardWatcher : IDisposable
     private const int MaxImageBytes = 20 * 1024 * 1024; // 20 MB safety cap
 
     private readonly Dispatcher _dispatcher;
+    private readonly ClipboardDeduplicator _deduplicator;
     private HwndSource? _hwndSource;
     private bool _isPaused;
     private bool _disposed;
@@ -39,15 +40,18 @@ public sealed class ClipboardWatcher : IDisposable
     public event Action<byte[], int, int>? ImageCopied;
     public event Action<string>? ErrorOccurred;
 
+    public ClipboardDeduplicator Deduplicator => _deduplicator;
+
     public bool IsPaused
     {
         get => _isPaused;
         set => _isPaused = value;
     }
 
-    public ClipboardWatcher(Dispatcher dispatcher)
+    public ClipboardWatcher(Dispatcher dispatcher, ClipboardDeduplicator? deduplicator = null)
     {
         _dispatcher = dispatcher;
+        _deduplicator = deduplicator ?? new ClipboardDeduplicator();
     }
 
     public void Start()
@@ -178,7 +182,8 @@ public sealed class ClipboardWatcher : IDisposable
     private void MarkSuppressed(string hash)
     {
         _suppressedHash = hash;
-        _suppressedUntilUtc = DateTime.UtcNow.AddSeconds(2.5);
+        _suppressedUntilUtc = DateTime.UtcNow.AddSeconds(5);
+        _deduplicator.SuppressEcho(hash);
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -230,10 +235,13 @@ public sealed class ClipboardWatcher : IDisposable
                         return;
 
                     RememberLocalBroadcast(hash);
+                    string msgId = Guid.NewGuid().ToString("N");
+                    _deduplicator.RecordLocalCopy(msgId, hash);
                     var packet = new ClipPacket
                     {
                         Type = "text",
-                        Id = Guid.NewGuid().ToString("N"),
+                        Id = msgId,
+                        MsgId = msgId,
                         Text = text,
                         Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                         DeviceName = Environment.MachineName
@@ -254,6 +262,7 @@ public sealed class ClipboardWatcher : IDisposable
                         return;
 
                     RememberLocalBroadcast(hash);
+                    _deduplicator.RecordLocalCopy(Guid.NewGuid().ToString("N"), hash);
                     ImageCopied?.Invoke(pngBytes, width, height);
                     return;
                 }
@@ -309,6 +318,9 @@ public sealed class ClipboardWatcher : IDisposable
 
     private bool IsSuppressedOrDuplicate(string hash)
     {
+        if (_deduplicator.IsEchoSuppressed(hash))
+            return true;
+
         DateTime now = DateTime.UtcNow;
 
         if (_suppressedHash == hash && now <= _suppressedUntilUtc)

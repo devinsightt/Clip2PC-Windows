@@ -31,6 +31,7 @@ public sealed class BluetoothRfcommServer : IDisposable
     private static readonly IntPtr InvalidSocket = new(-1);
 
     private readonly ConcurrentDictionary<IntPtr, object> _clientLocks = new();
+    private readonly ConcurrentDictionary<IntPtr, ulong> _clientAddresses = new();
     private CancellationTokenSource? _cts;
     private Task? _acceptTask;
     private IntPtr _listenSocket = InvalidSocket;
@@ -41,23 +42,45 @@ public sealed class BluetoothRfcommServer : IDisposable
     public BluetoothServerStatus Status { get; private set; } = BluetoothServerStatus.Unavailable;
     public string StatusText { get; private set; } = "Initializing...";
     public int ConnectedCount => _clientLocks.Count;
+    public bool IsEnabled { get; private set; } = true;
+    public volatile bool SinglePhoneMode = true;
+    public Func<int>? ExternalPhoneCountProvider { get; set; }
 
     public event Action<string, string>? TextReceived;
+    public event Action<string>? ClientRejected;
     public event Action? StatusChanged;
 
     public void Start()
     {
-        if (_acceptTask is not null)
+        if (!IsEnabled || _acceptTask is not null)
             return;
 
         _cts = new CancellationTokenSource();
         _acceptTask = Task.Run(() => RunServerLoopAsync(_cts.Token));
     }
 
+    public void SetEnabled(bool enabled)
+    {
+        if (IsEnabled == enabled)
+            return;
+
+        IsEnabled = enabled;
+        if (!enabled)
+        {
+            StopInternal();
+            SetStatus(BluetoothServerStatus.Unavailable, "Disabled");
+        }
+        else
+        {
+            Restart();
+        }
+    }
+
     public void Restart()
     {
         StopInternal();
-        Start();
+        if (IsEnabled)
+            Start();
     }
 
     public void SendText(string text)
@@ -177,6 +200,34 @@ public sealed class BluetoothRfcommServer : IDisposable
                     continue;
                 }
 
+                if (!IsEnabled)
+                {
+                    try { closesocket(clientSock); } catch { }
+                    continue;
+                }
+
+                if (SinglePhoneMode)
+                {
+                    // Safe same-phone BT reconnect: replace stale socket from the same BT address
+                    if (clientAddr.BtAddr != 0)
+                    {
+                        foreach (var kvp in _clientAddresses)
+                        {
+                            if (kvp.Value == clientAddr.BtAddr)
+                                RemoveClient(kvp.Key);
+                        }
+                    }
+
+                    int otherPhones = _clientLocks.Count + (ExternalPhoneCountProvider?.Invoke() ?? 0);
+                    if (otherPhones > 0)
+                    {
+                        try { closesocket(clientSock); } catch { }
+                        ClientRejected?.Invoke($"Blocked extra BT Phone ({FormatBtAddress(clientAddr.BtAddr)}): Single Phone Mode active");
+                        continue;
+                    }
+                }
+
+                _clientAddresses[clientSock] = clientAddr.BtAddr;
                 _clientLocks[clientSock] = new object();
                 UpdateConnectedStatus();
                 _ = Task.Run(() => HandleClientReceive(clientSock, clientAddr.BtAddr, ct), ct);
@@ -319,6 +370,7 @@ public sealed class BluetoothRfcommServer : IDisposable
 
     private void RemoveClient(IntPtr clientSock)
     {
+        _clientAddresses.TryRemove(clientSock, out _);
         if (_clientLocks.TryRemove(clientSock, out _))
         {
             try { closesocket(clientSock); } catch { }

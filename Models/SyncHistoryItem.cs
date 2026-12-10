@@ -2,8 +2,8 @@ namespace Clip2PC.Models;
 
 public enum SyncDirection
 {
-    Outgoing, // PC -> Phone
-    Incoming  // Phone -> PC
+    Outgoing,
+    Incoming
 }
 
 public enum SyncContentKind
@@ -20,9 +20,13 @@ public sealed class SyncHistoryItem
     public required string Preview { get; init; }
     public required string Transport { get; init; }
     public required DateTime Timestamp { get; init; }
+    public string? RouteLabel { get; init; }
     public string? FilePath { get; init; }
 
-    public string DirectionLabel => Direction == SyncDirection.Outgoing ? "PC → PHONE" : "PHONE → PC";
+    public string DirectionLabel => !string.IsNullOrWhiteSpace(RouteLabel)
+        ? RouteLabel
+        : (Direction == SyncDirection.Outgoing ? "PC -> PHONE" : "PHONE -> PC");
+
     public string TimeLabel => Timestamp.ToString("HH:mm:ss");
     public string MetaLabel => $"{DirectionLabel} • {Transport} • {TimeLabel}";
 }

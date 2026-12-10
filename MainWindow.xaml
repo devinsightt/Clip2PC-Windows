@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Clip2PC: Fast Clipboard Sync"
         Width="360"
-        Height="500"
+        Height="642"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -110,6 +110,7 @@
             <Grid Grid.Row="1" Margin="12,10,12,10">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
@@ -121,7 +122,7 @@
                         BorderThickness="1"
                         CornerRadius="12"
                         Padding="10"
-                        Margin="0,0,0,9">
+                        Margin="0,0,0,8">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
@@ -180,7 +181,7 @@
                             </StackPanel>
 
                             <!-- Live Server Status Indicators -->
-                            <StackPanel Orientation="Horizontal">
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,7">
                                 <Border Background="#161618" CornerRadius="6" Padding="5,2" Margin="0,0,4,0">
                                     <StackPanel Orientation="Horizontal">
                                         <Ellipse x:Name="WsDot" Width="5" Height="5" Fill="{StaticResource StatusGreen}" Margin="0,0,4,0" VerticalAlignment="Center"/>
@@ -200,18 +201,194 @@
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
+
+                            <!-- Phone Connection Toggle -->
+                            <Grid Margin="0,0,0,5">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="Phone:"
+                                               Foreground="{StaticResource TextMutedGray}"
+                                               FontFamily="Consolas, Cascadia Mono, Courier New"
+                                               FontSize="9.5"
+                                               VerticalAlignment="Center"
+                                               Margin="0,0,4,0"/>
+                                    <TextBlock x:Name="PhoneStatusText"
+                                               Text="ON"
+                                               Foreground="#34D399"
+                                               FontFamily="Consolas, Cascadia Mono, Courier New"
+                                               FontSize="9.5"
+                                               FontWeight="Bold"
+                                               VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <CheckBox x:Name="PhoneConnectionToggle"
+                                          HorizontalAlignment="Right"
+                                          VerticalAlignment="Center"
+                                          IsChecked="True"
+                                          Style="{StaticResource CoralToggleSwitch}"
+                                          Checked="PhoneConnectionToggle_Changed"
+                                          Unchecked="PhoneConnectionToggle_Changed"
+                                          ToolTip="Enable or disable Android Phone WebSocket &amp; Bluetooth connections"/>
+                            </Grid>
+
+                            <!-- Single Phone Mode Toggle -->
+                            <Grid>
+                                <TextBlock Text="Single Phone Mode"
+                                           Foreground="{StaticResource TextMutedGray}"
+                                           FontFamily="Consolas, Cascadia Mono, Courier New"
+                                           FontSize="9"
+                                           VerticalAlignment="Center"/>
+                                <CheckBox x:Name="SinglePhoneModeToggle"
+                                          HorizontalAlignment="Right"
+                                          VerticalAlignment="Center"
+                                          IsChecked="True"
+                                          Style="{StaticResource CoralToggleSwitch}"
+                                          Checked="SinglePhoneModeToggle_Changed"
+                                          Unchecked="SinglePhoneModeToggle_Changed"
+                                          ToolTip="Allow only 1 active Phone connection at a time (safe same-IP reconnect)"/>
+                            </Grid>
                         </StackPanel>
                     </Grid>
                 </Border>
 
-                <!-- Recent Clipboard Stream Card -->
+                <!-- PC-to-PC Peer Card -->
                 <Border Grid.Row="1"
                         Background="{StaticResource CardSurface}"
                         BorderBrush="{StaticResource BorderSubtle}"
                         BorderThickness="1"
                         CornerRadius="12"
+                        Padding="10,7"
+                        Margin="0,0,0,8">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,5">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Ellipse x:Name="PcPeerDot"
+                                         Width="6" Height="6"
+                                         Fill="#2DD4BF"
+                                         Margin="0,0,6,0"
+                                         VerticalAlignment="Center"/>
+                                <TextBlock Text="PEER PC"
+                                           Foreground="{StaticResource TextMutedGray}"
+                                           FontFamily="Consolas, Cascadia Mono, Courier New"
+                                           FontSize="9.5"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,6,0"/>
+                                <TextBlock x:Name="PcPeerStatusText"
+                                           Text="SCANNING"
+                                           Foreground="#2DD4BF"
+                                           FontFamily="Consolas, Cascadia Mono, Courier New"
+                                           FontSize="9"
+                                           FontWeight="Bold"
+                                           VerticalAlignment="Center"/>
+                            </StackPanel>
+
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <Button x:Name="ScanPeersButton"
+                                        Content="Scan"
+                                        Style="{StaticResource SubtleDarkButtonStyle}"
+                                        FontSize="9.5"
+                                        Padding="7,2"
+                                        Margin="0,0,6,0"
+                                        Click="ScanPeersButton_Click"/>
+                                <CheckBox x:Name="PeerPcConnectionToggle"
+                                          VerticalAlignment="Center"
+                                          IsChecked="True"
+                                          Style="{StaticResource CoralToggleSwitch}"
+                                          Checked="PeerPcConnectionToggle_Changed"
+                                          Unchecked="PeerPcConnectionToggle_Changed"
+                                          ToolTip="Enable or disable Peer PC discovery, linking, and PC-to-PC sharing"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <ScrollViewer HorizontalScrollBarVisibility="Auto"
+                                      VerticalScrollBarVisibility="Disabled"
+                                      Margin="0,0,0,5">
+                            <ItemsControl x:Name="PcPeersListControl">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Orientation="Horizontal"/>
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Margin="0,0,5,0"
+                                                Cursor="Hand"
+                                                Click="SelectPeerChip_Click"
+                                                Tag="{Binding}">
+                                            <Button.Template>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border Background="{Binding ChipBackground}"
+                                                            BorderBrush="{Binding ChipBorder}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="7"
+                                                            Padding="7,3">
+                                                        <TextBlock Text="{Binding Label}"
+                                                                   Foreground="#FFFFFF"
+                                                                   FontFamily="Consolas, Cascadia Mono, Courier New"
+                                                                   FontSize="9.5"/>
+                                                    </Border>
+                                                </ControlTemplate>
+                                            </Button.Template>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <TextBox x:Name="ManualPeerTextBox"
+                                     Grid.Column="0"
+                                     Background="#161618"
+                                     Foreground="#FFFFFF"
+                                     CaretBrush="#2DD4BF"
+                                     BorderBrush="#2C2C32"
+                                     BorderThickness="1"
+                                     Padding="7,3"
+                                     FontFamily="Consolas, Cascadia Mono, Courier New"
+                                     FontSize="10"
+                                     Margin="0,0,6,0"
+                                     ToolTip="Fallback peer PC IP:8888 (e.g. 192.168.137.1:8888)"/>
+
+                            <Button x:Name="LinkPeerButton"
+                                    Grid.Column="1"
+                                    Content="Link PC"
+                                    Background="#0EA5E9"
+                                    Style="{StaticResource CoralButtonStyle}"
+                                    FontSize="10"
+                                    Padding="9,3"
+                                    Click="SaveManualPeerButton_Click"/>
+                        </Grid>
+
+                        <!-- PC Clipboard Sync Toggle -->
+                        <Grid>
+                            <TextBlock Text="PC Clipboard Sync (3-Way Relay)"
+                                       Foreground="{StaticResource TextMutedGray}"
+                                       FontFamily="Consolas, Cascadia Mono, Courier New"
+                                       FontSize="9.5"
+                                       VerticalAlignment="Center"/>
+                            <CheckBox x:Name="PcClipboardSyncToggle"
+                                      HorizontalAlignment="Right"
+                                      VerticalAlignment="Center"
+                                      IsChecked="True"
+                                      Style="{StaticResource CoralToggleSwitch}"
+                                      Checked="PcClipboardSyncToggle_Changed"
+                                      Unchecked="PcClipboardSyncToggle_Changed"
+                                      ToolTip="Sync and relay clipboard text/images with linked Peer PC"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Recent Clipboard Stream Card -->
+                <Border Grid.Row="2"
+                        Background="{StaticResource CardSurface}"
+                        BorderBrush="{StaticResource BorderSubtle}"
+                        BorderThickness="1"
+                        CornerRadius="12"
                         Padding="10,8"
-                        Margin="0,0,0,9">
+                        Margin="0,0,0,8">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
@@ -314,7 +491,7 @@
                 </Border>
 
                 <!-- System Features & Footer -->
-                <Border Grid.Row="2"
+                <Border Grid.Row="3"
                         Background="{StaticResource CardSurface}"
                         BorderBrush="{StaticResource BorderSubtle}"
                         BorderThickness="1"

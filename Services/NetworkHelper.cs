@@ -80,6 +80,260 @@ public static class NetworkHelper
         return endpoints.Count > 0 ? endpoints[0].Address.ToString() : "127.0.0.1";
     }
 
+    /// <summary>
+    /// Returns active non-loopback/non-APIPA IPv4 interfaces with their subnet mask
+    /// and directed broadcast address, ordered by adapter priority.
+    /// </summary>
+    public static IReadOnlyList<(IPAddress InterfaceIp, IPAddress SubnetMask, IPAddress BroadcastIp)> GetActiveIPv4Interfaces()
+    {
+        var candidates = new List<(IPAddress InterfaceIp, IPAddress SubnetMask, IPAddress BroadcastIp, int Priority)>();
+
+        try
+        {
+            foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up)
+                    continue;
+
+                if (nic.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
+                    nic.NetworkInterfaceType == NetworkInterfaceType.Tunnel)
+                    continue;
+
+                string descLower = $"{nic.Name} {nic.Description}".ToLowerInvariant();
+                bool isVirtual = VirtualKeywords.Any(k => descLower.Contains(k, StringComparison.Ordinal));
+
+                IPInterfaceProperties ipProps = nic.GetIPProperties();
+                bool hasGateway = ipProps.GatewayAddresses.Any(g =>
+                    g.Address.AddressFamily == AddressFamily.InterNetwork &&
+                    !IPAddress.IsLoopback(g.Address));
+
+                foreach (UnicastIPAddressInformation uni in ipProps.UnicastAddresses)
+                {
+                    if (uni.Address.AddressFamily != AddressFamily.InterNetwork)
+                        continue;
+
+                    byte[] bytes = uni.Address.GetAddressBytes();
+                    if (bytes[0] == 127 || (bytes[0] == 169 && bytes[1] == 254))
+                        continue;
+
+                    IPAddress mask = uni.IPv4Mask ?? IPAddress.Parse("255.255.255.0");
+                    IPAddress broadcast = ComputeDirectedBroadcast(uni.Address, mask);
+                    int priority = ComputePriority(nic, descLower, isVirtual, hasGateway, bytes);
+                    candidates.Add((uni.Address, mask, broadcast, priority));
+                }
+            }
+        }
+        catch
+        {
+            // Ignore transient NIC enumeration issues
+        }
+
+        return candidates
+            .OrderByDescending(c => c.Priority)
+            .ThenBy(c => c.InterfaceIp.ToString(), StringComparer.Ordinal)
+            .Select(c => (c.InterfaceIp, c.SubnetMask, c.BroadcastIp))
+            .ToList();
+    }
+
+    public static bool IsSameSubnetAsLocal(string? ip)
+    {
+        if (string.IsNullOrWhiteSpace(ip) || !IPAddress.TryParse(ip.Trim(), out IPAddress? parsed))
+            return false;
+
+        if (parsed.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(parsed))
+            return false;
+
+        byte[] remoteBytes = parsed.GetAddressBytes();
+        if (remoteBytes.Length != 4)
+            return false;
+
+        foreach (var (ifaceIp, mask, _) in GetActiveIPv4Interfaces())
+        {
+            if (IsInSameSubnet(remoteBytes, ifaceIp, mask))
+                return true;
+        }
+
+        return false;
+    }
+
+    public static string? GetMatchingLocalInterfaceIp(IPAddress remoteAddress)
+    {
+        if (remoteAddress.AddressFamily != AddressFamily.InterNetwork)
+            return null;
+
+        byte[] remoteBytes = remoteAddress.GetAddressBytes();
+        if (remoteBytes.Length != 4)
+            return null;
+
+        foreach (var (ifaceIp, mask, _) in GetActiveIPv4Interfaces())
+        {
+            if (IsInSameSubnet(remoteBytes, ifaceIp, mask))
+                return ifaceIp.ToString();
+        }
+
+        return null;
+    }
+
+    private static bool IsInSameSubnet(byte[] remoteBytes, IPAddress localIp, IPAddress mask)
+    {
+        byte[] localBytes = localIp.GetAddressBytes();
+        byte[] maskBytes = mask.GetAddressBytes();
+        if (localBytes.Length != 4 || maskBytes.Length != 4)
+            return false;
+
+        for (int i = 0; i < 4; i++)
+        {
+            if ((remoteBytes[i] & maskBytes[i]) != (localBytes[i] & maskBytes[i]))
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Returns every IPv4 address bound to any local network interface
+    /// (Wi-Fi, Ethernet, Windows Mobile Hotspot 192.168.137.1, loopback, virtual adapters, etc.).
+    /// </summary>
+    public static IReadOnlySet<string> GetAllLocalIPv4Addresses()
+    {
+        var addresses = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "127.0.0.1",
+            "0.0.0.0"
+        };
+
+        try
+        {
+            foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                try
+                {
+                    foreach (UnicastIPAddressInformation uni in nic.GetIPProperties().UnicastAddresses)
+                    {
+                        if (uni.Address.AddressFamily == AddressFamily.InterNetwork)
+                            addresses.Add(uni.Address.ToString());
+                    }
+                }
+                catch
+                {
+                    // Skip unreadable interface
+                }
+            }
+
+            foreach (IPAddress addr in Dns.GetHostAddresses(Environment.MachineName))
+            {
+                if (addr.AddressFamily == AddressFamily.InterNetwork)
+                    addresses.Add(addr.ToString());
+            }
+        }
+        catch
+        {
+            // Ignore transient DNS/NIC lookup errors
+        }
+
+        return addresses;
+    }
+
+    public static bool IsLocalAddress(string? ipOrHost)
+    {
+        if (string.IsNullOrWhiteSpace(ipOrHost))
+            return false;
+
+        string candidate = ipOrHost.Trim();
+        if (candidate.StartsWith("ws://", StringComparison.OrdinalIgnoreCase))
+            candidate = candidate[5..];
+        else if (candidate.StartsWith("wss://", StringComparison.OrdinalIgnoreCase))
+            candidate = candidate[6..];
+        candidate = candidate.TrimEnd('/');
+
+        int colonIdx = candidate.IndexOf(':');
+        if (colonIdx > 0)
+            candidate = candidate[..colonIdx];
+
+        if (candidate.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+            candidate.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase) ||
+            candidate.Equals($"{Environment.MachineName}.local", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        IReadOnlySet<string> localIps = GetAllLocalIPv4Addresses();
+
+        if (IPAddress.TryParse(candidate, out IPAddress? parsed))
+            return IPAddress.IsLoopback(parsed) || localIps.Contains(parsed.ToString());
+
+        try
+        {
+            foreach (IPAddress resolved in Dns.GetHostAddresses(candidate))
+            {
+                if (resolved.AddressFamily == AddressFamily.InterNetwork &&
+                    (IPAddress.IsLoopback(resolved) || localIps.Contains(resolved.ToString())))
+                {
+                    return true;
+                }
+            }
+        }
+        catch
+        {
+            // Unresolvable host is not local
+        }
+
+        return false;
+    }
+
+    public static bool IsLocalIpAddress(string ip) => IsLocalAddress(ip);
+
+    public static IReadOnlyList<(IPAddress GatewayIp, IPAddress LocalIp)> GetActiveGatewayEndpoints()
+    {
+        var results = new List<(IPAddress, IPAddress)>();
+        var seenGateways = new HashSet<IPAddress>();
+
+        try
+        {
+            foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up)
+                    continue;
+
+                if (nic.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
+                    nic.NetworkInterfaceType == NetworkInterfaceType.Tunnel)
+                    continue;
+
+                string descLower = $"{nic.Name} {nic.Description}".ToLowerInvariant();
+                if (VirtualKeywords.Any(k => descLower.Contains(k, StringComparison.Ordinal)))
+                    continue;
+
+                IPInterfaceProperties ipProps = nic.GetIPProperties();
+                IPAddress? localIp = ipProps.UnicastAddresses
+                    .FirstOrDefault(u => u.Address.AddressFamily == AddressFamily.InterNetwork &&
+                                         !IPAddress.IsLoopback(u.Address) &&
+                                         u.Address.GetAddressBytes()[0] != 169)?.Address;
+
+                if (localIp is null)
+                    continue;
+
+                foreach (GatewayIPAddressInformation gw in ipProps.GatewayAddresses)
+                {
+                    if (gw.Address.AddressFamily != AddressFamily.InterNetwork ||
+                        IPAddress.IsLoopback(gw.Address) ||
+                        gw.Address.Equals(IPAddress.Any))
+                    {
+                        continue;
+                    }
+
+                    if (seenGateways.Add(gw.Address))
+                        results.Add((gw.Address, localIp));
+                }
+            }
+        }
+        catch
+        {
+            // Ignore transient NIC enumeration issues
+        }
+
+        return results;
+    }
+
     private static int ComputePriority(
         NetworkInterface nic,
         string descLower,

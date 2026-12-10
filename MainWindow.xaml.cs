@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using Clip2PC.Models;
 using Clip2PC.Services;
 using Brush = System.Windows.Media.Brush;
 using Color = System.Windows.Media.Color;
@@ -9,11 +10,21 @@ namespace Clip2PC;
 
 public partial class MainWindow : Window
 {
+    private sealed record PcPeerChipView(
+        PcPeerInfo Peer,
+        string Label,
+        Brush ChipBackground,
+        Brush ChipBorder);
+
     private readonly App _app;
     private IReadOnlyList<NetworkEndpointInfo> _endpoints = [];
     private int _selectedEndpointIndex;
     private bool _suppressStartupToggleEvent;
     private bool _suppressAutoSyncToggleEvent;
+    private bool _suppressPhoneToggleEvent;
+    private bool _suppressSinglePhoneToggleEvent;
+    private bool _suppressPeerPcToggleEvent;
+    private bool _suppressPcSyncToggleEvent;
 
     public MainWindow(App app)
     {
@@ -24,6 +35,26 @@ public partial class MainWindow : Window
         _suppressAutoSyncToggleEvent = true;
         AutoSyncToggle.IsChecked = _app.IsAutoSyncEnabled;
         _suppressAutoSyncToggleEvent = false;
+
+        _suppressPhoneToggleEvent = true;
+        PhoneConnectionToggle.IsChecked = _app.IsPhoneConnectionEnabled;
+        _suppressPhoneToggleEvent = false;
+
+        _suppressSinglePhoneToggleEvent = true;
+        SinglePhoneModeToggle.IsChecked = _app.IsSinglePhoneModeEnabled;
+        _suppressSinglePhoneToggleEvent = false;
+
+        _suppressPeerPcToggleEvent = true;
+        PeerPcConnectionToggle.IsChecked = _app.IsPeerPcConnectionEnabled;
+        _suppressPeerPcToggleEvent = false;
+
+        _suppressPcSyncToggleEvent = true;
+        PcClipboardSyncToggle.IsChecked = _app.IsPcClipboardSyncEnabled;
+        _suppressPcSyncToggleEvent = false;
+
+        ManualPeerTextBox.Text = string.IsNullOrWhiteSpace(_app.ManualPeerEndpoint)
+            ? string.Empty
+            : _app.ManualPeerEndpoint;
 
         LoadInitialSystemState();
         RefreshNetworkAndQr();
@@ -50,32 +81,61 @@ public partial class MainWindow : Window
 
     public void RefreshStatus()
     {
-        int wsCount = _app.WsServer?.ConnectedCount ?? 0;
-        int btCount = _app.BtServer?.ConnectedCount ?? 0;
-        int total = wsCount + btCount;
+        int phoneCount = _app.PhoneLinkedCount;
+        int peerPcCount = _app.PeerPcLinkedCount;
+        int total = phoneCount + peerPcCount;
+        bool phoneEnabled = _app.IsPhoneConnectionEnabled;
 
         ConnectionBadgeText.Text = total == 1 ? "1 LINKED" : $"{total} LINKED";
         ConnectionDot.Fill = total > 0
             ? new SolidColorBrush(Color.FromRgb(0x34, 0xD3, 0x99))
             : new SolidColorBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
 
+        _suppressPhoneToggleEvent = true;
+        PhoneConnectionToggle.IsChecked = phoneEnabled;
+        _suppressPhoneToggleEvent = false;
+
+        _suppressSinglePhoneToggleEvent = true;
+        SinglePhoneModeToggle.IsChecked = _app.IsSinglePhoneModeEnabled;
+        _suppressSinglePhoneToggleEvent = false;
+
+        if (!phoneEnabled)
+        {
+            PhoneStatusText.Text = "OFF";
+            PhoneStatusText.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x4A));
+        }
+        else if (phoneCount > 0)
+        {
+            PhoneStatusText.Text = $"{phoneCount} LINKED";
+            PhoneStatusText.Foreground = new SolidColorBrush(Color.FromRgb(0x34, 0xD3, 0x99));
+        }
+        else
+        {
+            PhoneStatusText.Text = "ON";
+            PhoneStatusText.Foreground = new SolidColorBrush(Color.FromRgb(0x34, 0xD3, 0x99));
+        }
+
         WsDot.Fill = (_app.WsServer?.IsListening ?? false)
             ? new SolidColorBrush(Color.FromRgb(0x34, 0xD3, 0x99))
             : new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44));
 
-        UdpDot.Fill = (_app.UdpBroadcaster?.IsRunning ?? false)
+        UdpDot.Fill = (phoneEnabled && (_app.UdpBroadcaster?.IsRunning ?? false))
             ? new SolidColorBrush(Color.FromRgb(0x34, 0xD3, 0x99))
-            : new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44));
+            : new SolidColorBrush(Color.FromRgb(0x70, 0x70, 0x78));
 
         BluetoothServerStatus btStatus = _app.BtServer?.Status ?? BluetoothServerStatus.Unavailable;
-        Brush btColor = btStatus switch
-        {
-            BluetoothServerStatus.Connected => new SolidColorBrush(Color.FromRgb(0x34, 0xD3, 0x99)),
-            BluetoothServerStatus.Listening => new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x4A)),
-            _ => new SolidColorBrush(Color.FromRgb(0x70, 0x70, 0x78))
-        };
+        Brush btColor = !phoneEnabled
+            ? new SolidColorBrush(Color.FromRgb(0x70, 0x70, 0x78))
+            : btStatus switch
+            {
+                BluetoothServerStatus.Connected => new SolidColorBrush(Color.FromRgb(0x34, 0xD3, 0x99)),
+                BluetoothServerStatus.Listening => new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x4A)),
+                _ => new SolidColorBrush(Color.FromRgb(0x70, 0x70, 0x78))
+            };
         BtDot.Fill = btColor;
-        FooterBtText.Text = $"BT SPP: {_app.BtServer?.StatusText ?? "Unavailable"}";
+        FooterBtText.Text = phoneEnabled
+            ? $"BT SPP: {_app.BtServer?.StatusText ?? "Unavailable"}"
+            : "BT SPP: Off";
 
         bool paused = _app.IsAutoSyncPaused;
         bool dropped = _app.IsConnectionDropped;
@@ -103,6 +163,79 @@ public partial class MainWindow : Window
         EmptyHistoryText.Visibility = _app.RecentItems.Count == 0
             ? Visibility.Visible
             : Visibility.Collapsed;
+
+        RefreshPcPeersUi();
+    }
+
+    private void RefreshPcPeersUi()
+    {
+        bool peerPcEnabled = _app.IsPeerPcConnectionEnabled;
+
+        _suppressPeerPcToggleEvent = true;
+        PeerPcConnectionToggle.IsChecked = peerPcEnabled;
+        _suppressPeerPcToggleEvent = false;
+
+        _suppressPcSyncToggleEvent = true;
+        PcClipboardSyncToggle.IsChecked = _app.IsPcClipboardSyncEnabled;
+        _suppressPcSyncToggleEvent = false;
+
+        PcClipboardSyncToggle.IsEnabled = peerPcEnabled;
+        PcClipboardSyncToggle.Opacity = peerPcEnabled ? 1.0 : 0.45;
+        ScanPeersButton.IsEnabled = peerPcEnabled;
+        ManualPeerTextBox.IsEnabled = peerPcEnabled;
+        LinkPeerButton.IsEnabled = peerPcEnabled;
+
+        if (!peerPcEnabled)
+        {
+            PcPeersListControl.ItemsSource = null;
+            PcPeersListControl.Visibility = Visibility.Collapsed;
+            PcPeerDot.Fill = new SolidColorBrush(Color.FromRgb(0x70, 0x70, 0x78));
+            PcPeerStatusText.Text = "OFF";
+            PcPeerStatusText.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x4A));
+            return;
+        }
+
+        IReadOnlyList<PcPeerInfo> peers = _app.GetKnownPeersWithInbound();
+        string? selectedIp = _app.SelectedPeerIp;
+        int linkedCount = _app.PeerPcLinkedCount;
+
+        var activeBg = new SolidColorBrush(Color.FromRgb(0x0E, 0xA5, 0xE9));
+        var activeBorder = new SolidColorBrush(Color.FromRgb(0x2D, 0xD4, 0xBF));
+        var idleBg = new SolidColorBrush(Color.FromRgb(0x16, 0x16, 0x18));
+        var idleBorder = new SolidColorBrush(Color.FromRgb(0x2C, 0x2C, 0x32));
+
+        var chips = peers.Select(p =>
+        {
+            bool isSelected = !string.IsNullOrWhiteSpace(selectedIp) &&
+                              p.IpAddress.Equals(selectedIp, StringComparison.Ordinal);
+            return new PcPeerChipView(
+                p,
+                p.DisplayLabel,
+                isSelected ? activeBg : idleBg,
+                isSelected ? activeBorder : idleBorder);
+        }).ToList();
+
+        PcPeersListControl.ItemsSource = chips;
+        PcPeersListControl.Visibility = chips.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        if (linkedCount > 0)
+        {
+            PcPeerDot.Fill = new SolidColorBrush(Color.FromRgb(0x34, 0xD3, 0x99));
+            PcPeerStatusText.Text = "LINKED";
+            PcPeerStatusText.Foreground = new SolidColorBrush(Color.FromRgb(0x34, 0xD3, 0x99));
+        }
+        else if (chips.Count == 0)
+        {
+            PcPeerDot.Fill = new SolidColorBrush(Color.FromRgb(0x70, 0x70, 0x78));
+            PcPeerStatusText.Text = "NO PEERS";
+            PcPeerStatusText.Foreground = new SolidColorBrush(Color.FromRgb(0xA0, 0xA0, 0xA0));
+        }
+        else
+        {
+            PcPeerDot.Fill = new SolidColorBrush(Color.FromRgb(0x2D, 0xD4, 0xBF));
+            PcPeerStatusText.Text = $"{chips.Count} PEER{(chips.Count == 1 ? "" : "S")}";
+            PcPeerStatusText.Foreground = new SolidColorBrush(Color.FromRgb(0x2D, 0xD4, 0xBF));
+        }
     }
 
     private void LoadInitialSystemState()
@@ -236,6 +369,72 @@ public partial class MainWindow : Window
         {
             App.OpenFolderForFile(item.FilePath);
         }
+    }
+
+    private async void ScanPeersButton_Click(object sender, RoutedEventArgs e)
+    {
+        PcPeerStatusText.Text = "SCANNING...";
+        if (_app.PcDiscovery is not null)
+            await _app.PcDiscovery.TriggerDiscoveryAsync();
+        RefreshPcPeersUi();
+    }
+
+    private void PhoneConnectionToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressPhoneToggleEvent)
+            return;
+
+        _app.SetPhoneConnectionEnabled(PhoneConnectionToggle.IsChecked == true);
+    }
+
+    private void SinglePhoneModeToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressSinglePhoneToggleEvent)
+            return;
+
+        _app.SetSinglePhoneModeEnabled(SinglePhoneModeToggle.IsChecked == true);
+    }
+
+    private void PeerPcConnectionToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressPeerPcToggleEvent)
+            return;
+
+        _app.SetPeerPcConnectionEnabled(PeerPcConnectionToggle.IsChecked == true);
+    }
+
+    private void PcClipboardSyncToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressPcSyncToggleEvent)
+            return;
+
+        _app.SetPcClipboardSyncEnabled(PcClipboardSyncToggle.IsChecked == true);
+    }
+
+    private void SelectPeerChip_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PcPeerChipView chip })
+            _app.SelectPeer(chip.Peer.IpAddress);
+    }
+
+    private void SaveManualPeerButton_Click(object sender, RoutedEventArgs e)
+    {
+        var (success, error) = _app.SaveManualPeerEndpoint(ManualPeerTextBox.Text);
+        if (!success)
+        {
+            PcPeerStatusText.Text = error ?? "INVALID IP";
+            PcPeerStatusText.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x4A));
+            return;
+        }
+
+        LinkPeerButton.Content = "Linked!";
+        _ = ResetLinkLabelAsync();
+    }
+
+    private async Task ResetLinkLabelAsync()
+    {
+        await Task.Delay(1400);
+        LinkPeerButton.Content = "Link PC";
     }
 
     private void StartupCheckBox_Changed(object sender, RoutedEventArgs e)

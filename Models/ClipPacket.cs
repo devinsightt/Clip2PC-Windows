@@ -4,7 +4,8 @@ using System.Text.Json.Serialization;
 namespace Clip2PC.Models;
 
 /// <summary>
-/// Matches Android's ClipPacket.kt schema exactly.
+/// Matches Android's ClipPacket.kt schema and adds optional 3-way relay metadata
+/// (msgId, originId, hop) omitted when null for backward compatibility.
 /// </summary>
 public sealed class ClipPacket
 {
@@ -39,13 +40,34 @@ public sealed class ClipPacket
     [JsonPropertyName("deviceName")]
     public string? DeviceName { get; set; }
 
-    public static ClipPacket CreateText(string text, string? deviceName = null) => new()
+    // Optional 3-way PC relay metadata (null on Phone packets for backward compatibility)
+    [JsonPropertyName("msgId")]
+    public string? MsgId { get; set; }
+
+    [JsonPropertyName("originId")]
+    public string? OriginId { get; set; }
+
+    [JsonPropertyName("hop")]
+    public int? Hop { get; set; }
+
+    [JsonPropertyName("relayTarget")]
+    public string? RelayTarget { get; set; }
+
+    public static ClipPacket CreateText(
+        string text,
+        string? deviceName = null,
+        string? msgId = null,
+        string? originId = null,
+        int? hop = null) => new()
     {
         Type = "text",
-        Id = Guid.NewGuid().ToString("N"),
+        Id = msgId ?? Guid.NewGuid().ToString("N"),
         Text = text,
         Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-        DeviceName = deviceName ?? Environment.MachineName
+        DeviceName = deviceName ?? Environment.MachineName,
+        MsgId = msgId,
+        OriginId = originId,
+        Hop = hop
     };
 
     public static ClipPacket CreatePong(string? id = null) => new()
@@ -56,13 +78,56 @@ public sealed class ClipPacket
         DeviceName = Environment.MachineName
     };
 
-    public static ClipPacket CreateFileMeta(string fileName, long byteSize, string? mimeType = null) => new()
+    public static ClipPacket CreateFileMeta(
+        string fileName,
+        long byteSize,
+        string? mimeType = null,
+        string? id = null,
+        string? relayTarget = null,
+        string? originId = null,
+        int? hop = null) => new()
     {
         Type = "file_meta",
-        Id = Guid.NewGuid().ToString("N"),
+        Id = id ?? Guid.NewGuid().ToString("N"),
         FileName = fileName,
         ByteSize = byteSize,
         MimeType = mimeType,
+        Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+        DeviceName = Environment.MachineName,
+        RelayTarget = relayTarget,
+        OriginId = originId,
+        Hop = hop
+    };
+
+    public static ClipPacket CreateRelayAck(string? id, string? fileName, long? byteSize = null) => new()
+    {
+        Type = "relay_ack",
+        Id = id,
+        FileName = fileName,
+        ByteSize = byteSize,
+        Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+        DeviceName = Environment.MachineName
+    };
+
+    public static ClipPacket CreateRelayError(string? id, string? fileName, string error) => new()
+    {
+        Type = "relay_error",
+        Id = id,
+        FileName = fileName,
+        Text = error,
+        Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+        DeviceName = Environment.MachineName
+    };
+
+    public static ClipPacket CreateClipImageMeta(string msgId, string originId, int hop, long byteSize) => new()
+    {
+        Type = "clip_img_meta",
+        Id = msgId,
+        MsgId = msgId,
+        OriginId = originId,
+        Hop = hop,
+        ByteSize = byteSize,
+        MimeType = "image/png",
         Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
         DeviceName = Environment.MachineName
     };

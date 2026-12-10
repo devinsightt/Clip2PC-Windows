@@ -31,6 +31,21 @@ public sealed class UdpDiscoveryBroadcaster : IDisposable
         _loopTask = Task.Run(() => BroadcastLoopAsync(_cts.Token));
     }
 
+    public void SetEnabled(bool enabled)
+    {
+        if (enabled)
+        {
+            Start();
+        }
+        else
+        {
+            IsRunning = false;
+            _cts?.Cancel();
+            _cts?.Dispose();
+            _cts = null;
+        }
+    }
+
     private async Task BroadcastLoopAsync(CancellationToken ct)
     {
         using var udp = new UdpClient();

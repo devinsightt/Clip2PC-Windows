@@ -1,11 +1,19 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace Clip2PC.Services;
 
+public enum ShareTargetRoute
+{
+    Phone,
+    Pc
+}
+
 public sealed record ShareActivationPayload(
     IReadOnlyList<string> FilePaths,
-    string? Text);
+    string? Text,
+    ShareTargetRoute Route);
 
 /// <summary>
 /// Extracts Windows 11 Share Sheet activation data (StorageItems, Text, WebLink/Uri)
@@ -88,7 +96,13 @@ public static class WinRtShareTargetService
             if (kind != ActivationKindShareTarget)
                 return null;
 
-            LogBreadcrumb($"ShareTarget activation detected (ActivationKind={kind}).");
+            string? aumid = GetCurrentAppUserModelId();
+            ShareTargetRoute route = !string.IsNullOrEmpty(aumid) &&
+                                     aumid.EndsWith("!AppPcShare", StringComparison.OrdinalIgnoreCase)
+                ? ShareTargetRoute.Pc
+                : ShareTargetRoute.Phone;
+
+            LogBreadcrumb($"ShareTarget activation detected (ActivationKind={kind}, AUMID={aumid ?? "none"}, Route={route}).");
 
             if (Marshal.QueryInterface(activatedArgs, ref IidShareTargetActivatedEventArgs, out shareTargetArgs) < 0 ||
                 shareTargetArgs == IntPtr.Zero)
@@ -209,7 +223,7 @@ public static class WinRtShareTargetService
                 return null;
             }
 
-            return new ShareActivationPayload(files, text);
+            return new ShareActivationPayload(files, text, route);
         }
         catch (Exception ex)
         {
@@ -563,4 +577,29 @@ public static class WinRtShareTargetService
 
     [DllImport("combase.dll", ExactSpelling = true)]
     private static extern IntPtr WindowsGetStringRawBuffer(IntPtr hstring, out uint length);
+
+    [DllImport("kernel32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern int GetCurrentApplicationUserModelId(
+        ref uint applicationUserModelIdLength,
+        StringBuilder applicationUserModelId);
+
+    public static string? GetCurrentAppUserModelId()
+    {
+        try
+        {
+            uint len = 130;
+            var sb = new StringBuilder((int)len);
+            int res = GetCurrentApplicationUserModelId(ref len, sb);
+            if (res == 122 && len > 0) // ERROR_INSUFFICIENT_BUFFER
+            {
+                sb = new StringBuilder((int)len);
+                res = GetCurrentApplicationUserModelId(ref len, sb);
+            }
+            return res == 0 ? sb.ToString() : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 }

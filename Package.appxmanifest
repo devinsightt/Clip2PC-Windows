@@ -31,6 +31,7 @@
   </Resources>
 
   <Applications>
+    <!-- Primary Phone Share Target -->
     <Application
       Id="Clip2PC"
       Executable="Clip2PC.exe"
@@ -43,6 +44,35 @@
         BackgroundColor="#161618"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png" />
+
+      <Extensions>
+        <uap:Extension Category="windows.shareTarget">
+          <uap:ShareTarget>
+            <uap:SupportedFileTypes>
+              <uap:SupportsAnyFileType />
+            </uap:SupportedFileTypes>
+            <uap:DataFormat>StorageItems</uap:DataFormat>
+            <uap:DataFormat>Text</uap:DataFormat>
+          </uap:ShareTarget>
+        </uap:Extension>
+      </Extensions>
+    </Application>
+
+    <!-- Secondary PC-to-PC Share Target -->
+    <Application
+      Id="AppPcShare"
+      Executable="Clip2PC.exe"
+      uap10:TrustLevel="mediumIL"
+      uap10:RuntimeBehavior="win32App">
+
+      <uap:VisualElements
+        DisplayName="Clip2PC Windows"
+        Description="Send files and links directly to a peer Windows PC running Clip2PC."
+        BackgroundColor="#161618"
+        Square150x150Logo="Assets\Clip2PC_Windows_150.png"
+        Square44x44Logo="Assets\Clip2PC_Windows_44.png">
+        <uap:DefaultTile ShortName="Clip2PC PC" />
+      </uap:VisualElements>
 
       <Extensions>
         <uap:Extension Category="windows.shareTarget">
