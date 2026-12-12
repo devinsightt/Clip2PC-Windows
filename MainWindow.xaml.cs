@@ -19,6 +19,7 @@ public partial class MainWindow : Window
     private readonly App _app;
     private IReadOnlyList<NetworkEndpointInfo> _endpoints = [];
     private int _selectedEndpointIndex;
+    private bool _isInitializing = true;
     private bool _suppressStartupToggleEvent;
     private bool _suppressAutoSyncToggleEvent;
     private bool _suppressPhoneToggleEvent;
@@ -29,9 +30,23 @@ public partial class MainWindow : Window
     public MainWindow(App app)
     {
         _app = app;
+        _isInitializing = true;
         InitializeComponent();
 
         HistoryListControl.ItemsSource = _app.RecentItems;
+        ManualPeerTextBox.Text = string.IsNullOrWhiteSpace(_app.ManualPeerEndpoint)
+            ? string.Empty
+            : _app.ManualPeerEndpoint;
+
+        LoadInitialSystemState();
+        SyncUiFromSettings();
+        RefreshNetworkAndQr();
+        RefreshStatus();
+        _isInitializing = false;
+    }
+
+    public void SyncUiFromSettings()
+    {
         _suppressAutoSyncToggleEvent = true;
         AutoSyncToggle.IsChecked = _app.IsAutoSyncEnabled;
         _suppressAutoSyncToggleEvent = false;
@@ -52,17 +67,17 @@ public partial class MainWindow : Window
         PcClipboardSyncToggle.IsChecked = _app.IsPcClipboardSyncEnabled;
         _suppressPcSyncToggleEvent = false;
 
-        ManualPeerTextBox.Text = string.IsNullOrWhiteSpace(_app.ManualPeerEndpoint)
-            ? string.Empty
-            : _app.ManualPeerEndpoint;
-
-        LoadInitialSystemState();
-        RefreshNetworkAndQr();
-        RefreshStatus();
+        bool peerPcEnabled = _app.IsPeerPcConnectionEnabled;
+        PcClipboardSyncToggle.IsEnabled = peerPcEnabled;
+        PcClipboardSyncToggle.Opacity = peerPcEnabled ? 1.0 : 0.45;
+        ScanPeersButton.IsEnabled = peerPcEnabled;
+        ManualPeerTextBox.IsEnabled = peerPcEnabled;
+        LinkPeerButton.IsEnabled = peerPcEnabled;
     }
 
     public void ShowNearTaskbar()
     {
+        SyncUiFromSettings();
         RefreshNetworkAndQr();
         RefreshStatus();
         PositionNearTaskbar();
@@ -81,6 +96,8 @@ public partial class MainWindow : Window
 
     public void RefreshStatus()
     {
+        SyncUiFromSettings();
+
         int phoneCount = _app.PhoneLinkedCount;
         int peerPcCount = _app.PeerPcLinkedCount;
         int total = phoneCount + peerPcCount;
@@ -90,14 +107,6 @@ public partial class MainWindow : Window
         ConnectionDot.Fill = total > 0
             ? new SolidColorBrush(Color.FromRgb(0x34, 0xD3, 0x99))
             : new SolidColorBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
-
-        _suppressPhoneToggleEvent = true;
-        PhoneConnectionToggle.IsChecked = phoneEnabled;
-        _suppressPhoneToggleEvent = false;
-
-        _suppressSinglePhoneToggleEvent = true;
-        SinglePhoneModeToggle.IsChecked = _app.IsSinglePhoneModeEnabled;
-        _suppressSinglePhoneToggleEvent = false;
 
         if (!phoneEnabled)
         {
@@ -353,7 +362,7 @@ public partial class MainWindow : Window
 
     private void AutoSyncToggle_Changed(object sender, RoutedEventArgs e)
     {
-        if (_suppressAutoSyncToggleEvent)
+        if (_isInitializing || _suppressAutoSyncToggleEvent)
             return;
 
         _app.SetAutoSyncEnabled(AutoSyncToggle.IsChecked == true);
@@ -381,7 +390,7 @@ public partial class MainWindow : Window
 
     private void PhoneConnectionToggle_Changed(object sender, RoutedEventArgs e)
     {
-        if (_suppressPhoneToggleEvent)
+        if (_isInitializing || _suppressPhoneToggleEvent)
             return;
 
         _app.SetPhoneConnectionEnabled(PhoneConnectionToggle.IsChecked == true);
@@ -389,7 +398,7 @@ public partial class MainWindow : Window
 
     private void SinglePhoneModeToggle_Changed(object sender, RoutedEventArgs e)
     {
-        if (_suppressSinglePhoneToggleEvent)
+        if (_isInitializing || _suppressSinglePhoneToggleEvent)
             return;
 
         _app.SetSinglePhoneModeEnabled(SinglePhoneModeToggle.IsChecked == true);
@@ -397,7 +406,7 @@ public partial class MainWindow : Window
 
     private void PeerPcConnectionToggle_Changed(object sender, RoutedEventArgs e)
     {
-        if (_suppressPeerPcToggleEvent)
+        if (_isInitializing || _suppressPeerPcToggleEvent)
             return;
 
         _app.SetPeerPcConnectionEnabled(PeerPcConnectionToggle.IsChecked == true);
@@ -405,7 +414,7 @@ public partial class MainWindow : Window
 
     private void PcClipboardSyncToggle_Changed(object sender, RoutedEventArgs e)
     {
-        if (_suppressPcSyncToggleEvent)
+        if (_isInitializing || _suppressPcSyncToggleEvent)
             return;
 
         _app.SetPcClipboardSyncEnabled(PcClipboardSyncToggle.IsChecked == true);
@@ -439,7 +448,7 @@ public partial class MainWindow : Window
 
     private void StartupCheckBox_Changed(object sender, RoutedEventArgs e)
     {
-        if (_suppressStartupToggleEvent)
+        if (_isInitializing || _suppressStartupToggleEvent)
             return;
 
         bool enable = StartupCheckBox.IsChecked == true;

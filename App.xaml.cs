@@ -105,8 +105,8 @@ public partial class App : System.Windows.Application
         }
     }
 
-    public bool IsAutoSyncPaused => _clipboardWatcher?.IsPaused ?? false;
-    public bool IsAutoSyncEnabled => !IsAutoSyncPaused;
+    public bool IsAutoSyncPaused => _clipboardWatcher?.IsPaused ?? !_settings.IsAutoSyncEnabled;
+    public bool IsAutoSyncEnabled => _settings.IsAutoSyncEnabled;
     public bool IsConnectionDropped =>
         (_settings.IsPhoneConnectionEnabled && _phoneConnectionDropped) ||
         !(_wsServer?.IsListening ?? false);
@@ -155,9 +155,12 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        SystemIntegrationService.RegisterShellIntegrations();
+        // Load persisted settings FIRST before creating services, tray UI, or MainWindow
         _settings = AppSettingsService.Load();
         _selectedPeerIp = _settings.SelectedPeerIp;
+        SessionEnding += (_, _) => FlushSettingsOnShutdown();
+
+        SystemIntegrationService.RegisterShellIntegrations();
 
         _ipcCts = new CancellationTokenSource();
         StartIpcPipeServer(_ipcCts.Token);
@@ -386,7 +389,7 @@ public partial class App : System.Windows.Application
             _pcDiscovery?.RegisterOrUpdatePeer(host, ip, port, "Persistent", isManual: false, peerDeviceId: _pcSyncSession.ConnectedPeerDeviceId);
         _pcSyncSession.ConnectionStateChanged += () => Dispatcher.Invoke(RefreshUiState);
 
-        _clipboardWatcher.IsPaused = false;
+        _clipboardWatcher.IsPaused = !_settings.IsAutoSyncEnabled;
         _clipboardWatcher.Start();
         _wsServer.Start();
 
@@ -529,6 +532,9 @@ public partial class App : System.Windows.Application
 
     public void SetAutoSyncEnabled(bool enabled)
     {
+        _settings.IsAutoSyncEnabled = enabled;
+        AppSettingsService.Save(_settings);
+
         if (_clipboardWatcher is null)
             return;
 
@@ -544,6 +550,9 @@ public partial class App : System.Windows.Application
 
     public void ResumeAutoSync()
     {
+        _settings.IsAutoSyncEnabled = true;
+        AppSettingsService.Save(_settings);
+
         if (_clipboardWatcher is null)
             return;
 
@@ -661,6 +670,11 @@ public partial class App : System.Windows.Application
 
         _selectedPeerIp = ip;
         _settings.SelectedPeerIp = ip;
+        _settings.SelectedPeerDeviceId = string.IsNullOrWhiteSpace(ip)
+            ? null
+            : GetKnownPeersWithInbound()
+                .FirstOrDefault(p => p.IpAddress.Equals(ip, StringComparison.Ordinal))
+                ?.DeviceId;
         AppSettingsService.Save(_settings);
         ConfigurePcSyncSession();
         RefreshUiState();
@@ -677,6 +691,9 @@ public partial class App : System.Windows.Application
         string normalized = $"{ip}:{port}";
         _settings.ManualPeerEndpoint = normalized;
         _settings.SelectedPeerIp = ip;
+        _settings.SelectedPeerDeviceId = GetKnownPeersWithInbound()
+            .FirstOrDefault(p => p.IpAddress.Equals(ip, StringComparison.Ordinal))
+            ?.DeviceId;
         _selectedPeerIp = ip;
         AppSettingsService.Save(_settings);
 
@@ -700,16 +717,33 @@ public partial class App : System.Windows.Application
         IReadOnlyList<PcPeerInfo> peers = GetKnownPeersWithInbound();
         PcPeerInfo? target = null;
 
-        if (!string.IsNullOrWhiteSpace(_selectedPeerIp) && !NetworkHelper.IsLocalAddress(_selectedPeerIp))
+        if (!string.IsNullOrWhiteSpace(_settings.SelectedPeerDeviceId))
+        {
+            target = peers.FirstOrDefault(p =>
+                !string.IsNullOrWhiteSpace(p.DeviceId) &&
+                p.DeviceId.Equals(_settings.SelectedPeerDeviceId, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (target is null && !string.IsNullOrWhiteSpace(_selectedPeerIp) && !NetworkHelper.IsLocalAddress(_selectedPeerIp))
             target = peers.FirstOrDefault(p => p.IpAddress.Equals(_selectedPeerIp, StringComparison.Ordinal));
 
         if (target is null && peers.Count == 1)
             target = peers[0];
 
         if (target is not null && !NetworkHelper.IsLocalAddress(target.IpAddress))
+        {
+            if (!string.Equals(_selectedPeerIp, target.IpAddress, StringComparison.Ordinal))
+            {
+                _selectedPeerIp = target.IpAddress;
+                _settings.SelectedPeerIp = target.IpAddress;
+                AppSettingsService.Save(_settings);
+            }
             _pcSyncSession.Configure(target.IpAddress, target.Port, enabled: true);
+        }
         else
+        {
             _pcSyncSession.Configure(null, WebSocketSyncServer.Port, enabled: false);
+        }
     }
 
     public IReadOnlyList<PcPeerInfo> GetKnownPeersWithInbound()
@@ -1806,8 +1840,22 @@ public partial class App : System.Windows.Application
         Shutdown();
     }
 
+    private void FlushSettingsOnShutdown()
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(_settings.DeviceId))
+                AppSettingsService.Save(_settings);
+        }
+        catch
+        {
+            // Ignore shutdown flush errors
+        }
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
+        FlushSettingsOnShutdown();
         _ipcCts?.Cancel();
         _ipcCts?.Dispose();
 
